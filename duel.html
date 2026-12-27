@@ -1,0 +1,70 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VOIDSONG</title>
+<style>body{margin:0;background:radial-gradient(#1b0f38,#03020a 70%) fixed;color:#e8e6ff;font:15px system-ui;text-align:center}main{max-width:900px;margin:auto;padding:14px}h1{letter-spacing:.35em;text-shadow:0 0 24px #7c4dff}button,select,input{font:inherit;color:inherit;background:#160f2e;border:1px solid #7c4dff;border-radius:9px;padding:9px 13px;margin:4px}button:disabled{opacity:.35}a{color:#4cc9ff}
+.hand{display:flex;flex-wrap:wrap;justify-content:center}.c{width:128px;min-height:180px;transition:.2s;animation:in .35s;box-shadow:0 0 10px #7c4dff55}.c:hover{transform:translateY(-6px);box-shadow:0 0 22px #4cc9ff}.h{border-color:#4cc9ff;box-shadow:0 0 20px #4cc9ff}@keyframes in{from{opacity:0;transform:translateY(20px)}}
+.bar{border:1px solid #33245f;border-radius:12px;padding:10px;margin:8px}#tx{position:sticky;top:0;padding:8px;background:#090616}small{display:block;opacity:.75}</style>
+<main><h1>VOIDSONG</h1><div id="tx">🔇 Quiet</div><label>Volume <input id="vol" type="range" min="0" max="1" step=".05" value=".8"></label><div id="app"></div></main>
+<script src="modem.js"></script><script src="duel.js"></script>
+<script>
+const $ = i => document.getElementById(i), { CARDS, NAMES, Peer } = Duel;
+let ac, busy = 0, chunks = [], timed = false, deadline = 0, turnKey = '', note = '';
+const store = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem(k)); localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+const peer = new Peer({ now: () => Date.now(), change: () => render(), send: bytes => play(bytes) });
+function play(bytes) {
+  const x = Modem.encode(bytes, ac.sampleRate), b = ac.createBuffer(1, x.length, ac.sampleRate), s = ac.createBufferSource(), g = ac.createGain();
+  b.copyToChannel(x, 0); s.buffer = b; g.gain.value = +$('vol').value; s.connect(g).connect(ac.destination);
+  const at = Math.max(ac.currentTime + .4, busy); busy = at + b.duration; s.start(at);
+}
+async function listen() {
+  if (ac) return ac.resume();
+  if (!navigator.mediaDevices) throw new Error('No mic here. Open over https or localhost.');
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  ac = new AudioContext(); await ac.resume();
+  const node = ac.createScriptProcessor(4096, 1, 1), rx = Modem.receiver(ac.sampleRate);
+  node.onaudioprocess = e => chunks.push(e.inputBuffer.getChannelData(0).slice()); ac.createMediaStreamSource(stream).connect(node); node.connect(ac.destination);
+  setInterval(() => {
+    peer.tick();
+    const on = ac.currentTime < busy; $('tx').textContent = on ? '🔊 SENDING: stay quiet' : '🎙️ Listening';
+    if (on) chunks = [];
+    if (chunks.length) { const all = chunks.splice(0), x = new Float32Array(all.length * 4096); all.forEach((c, i) => x.set(c, i * 4096)); const r = rx(x); if (r) peer.receive(r.bytes); }
+    const s = peer.state;
+    if (timed && s && s.winner === null && s.turn === peer.me && !peer.pending) { if (Date.now() > deadline) peer.act(255); else if ($('clock')) $('clock').textContent = Math.ceil((deadline - Date.now()) / 1000) + ' s'; }
+  }, 250);
+}
+const art = i => { const n = 3 + i % 5, pts = Array.from({ length: n * 2 }, (_, k) => { const r = k % 2 ? 12 + i % 9 : 30, a = k * Math.PI / n + i; return `${40 + r * Math.cos(a)},${34 + r * Math.sin(a)}`; }); return `<svg viewBox="0 0 80 68" width="90" aria-hidden="true"><polygon points="${pts.join(' ')}" fill="hsl(${200 + i * 17} 90% 60% / .35)" stroke="hsl(${200 + i * 17} 90% 70%)" stroke-width="2"/><circle cx="40" cy="34" r="${4 + i % 4}" fill="#fff"/></svg>`; };
+const BAND = ['◉ LOW', '◈ MID', '✦ HIGH'];
+const card = (id, k) => { const [n, cat, cost, band, rare] = CARDS[id], s = peer.state; return `<div><button class="c ${Duel.harmonic(s, id) ? 'h' : ''}" data-play="${k}" ${s.turn !== peer.me || peer.pending || cost > s.p[peer.me].energy ? 'disabled' : ''}>${art(id)}<b>${n}</b><small>⚡${cost} · ${BAND[band]}</small><small>${cat} · ${rare}</small><small>${text(id)}</small></button><br><button data-look="${id}">🔍</button></div>`; };
+const text = i => Object.entries(CARDS[i][5]).map(([k, v]) => ({ d: `${v} damage`, p: `${v} piercing`, s: `${v} shield`, h: `heal ${v}`, e: `+${v} energy`, m: '+1 max energy', c: `draw ${v}` })[k]).join(', ');
+const who = (p, label) => `<div class="bar"><b>${label}</b> ❤️ ${Math.max(0, p.hp)} 🛡 ${p.shield} ⚡ ${p.energy}/${p.max} 🂠 ${p.hand.length}</div>`;
+function render() {
+  const s = peer.state, app = $('app');
+  if (s && s.turn + ':' + s.round !== turnKey) { turnKey = s.turn + ':' + s.round; deadline = Date.now() + 90000; }
+  if (peer.phase !== 'menu') store('voidsave', { ...peer, io: undefined });
+  if (s && s.winner !== null) { const h = store('voidhist') || [], id = peer.game + ':' + s.rng; if (!h.some(x => x.id === id)) store('voidhist', [{ id, won: s.winner === peer.me, round: s.round }, ...h].slice(0, 20)); }
+  if (peer.phase === 'menu') app.innerHTML = `<p>Two ships. One channel. Win by breaking the other hull.<br><small>♫ Play the next band (LOW → MID → HIGH → LOW) after the last card, anyone's, for +2.</small></p>
+    <label>Deck <select id="deck">${NAMES.map((n, i) => `<option value="${i}">${n}</option>`)}</select></label><br><button data-do="create">Create game</button><br><input id="code" inputmode="numeric" placeholder="4-digit code" size="10"><button data-do="join">Join game</button><br><label><input id="timer" type="checkbox"> 90 s turn timer (my turns)</label><br>${store('voidsave') ? '<button data-do="resume">Resume last match</button>' : ''}<button data-do="history">History</button> <a href="index.html">CHIRP home</a><p>${note}</p>`;
+  else if (!s) app.innerHTML = `<div class="bar"><h2>Game code ${peer.game}</h2><p>${peer.phase === 'waiting' ? 'Waiting for player 2 to join…' : 'Asking to join…'}</p></div>`;
+  else app.innerHTML = (s.winner !== null ? `<h2>${s.winner === peer.me ? '🏆 VICTORY' : '💀 DEFEAT'}</h2>${peer.me === 0 ? '<button data-do="rematch">Rematch</button>' : '<p>Waiting for host to offer a rematch…</p>'}` : `<h2>${s.turn === peer.me ? 'Your turn' : 'Their turn'} <span id="clock"></span></h2>`)
+    + who(s.p[1 - peer.me], 'Rival') + `<p>Last band: ${BAND[s.last] || 'none'}<small>${s.log.join('<br>')}</small></p>` + who(s.p[peer.me], 'You')
+    + `<div class="hand">${s.p[peer.me].hand.map(card).join('')}</div><button data-play="255" ${s.turn !== peer.me || peer.pending || s.winner !== null ? 'disabled' : ''}>End turn</button>`;
+  if (peer.phase !== 'menu') app.innerHTML += `<p>${peer.error || (peer.pending ? '📡 Waiting for confirmation…' : note)}</p>${peer.pending ? '<button data-do="retry">Retry</button>' : ''}<button data-do="menu">Menu</button>`;
+}
+document.body.onclick = async e => {
+  const t = e.target.closest('button'); if (!t) return;
+  const { play: a, look, do: cmd } = t.dataset; note = '';
+  try {
+    if (look) { const [n, cat, cost, band, rare, , lore] = CARDS[look]; const d = document.createElement('dialog'); d.style.cssText = 'background:#160f2e;color:#fff;border-color:#7c4dff'; d.innerHTML = `${art(+look)}<h2>${n}</h2><p>${cat} · ${rare} · ⚡${cost} · ${BAND[band]}<br>${text(look)}<br><i>${lore}</i></p><form method="dialog"><button>Close</button></form>`; document.body.append(d); d.onclose = () => d.remove(); return d.showModal(); }
+    if (a !== undefined) return peer.act(+a);
+    if (cmd === 'create' || cmd === 'join') {
+      const deck = +$('deck').value, code = +$('code').value; timed = $('timer').checked;
+      if (cmd === 'join' && !(code >= 1000 && code <= 9999)) throw new Error('Enter the 4-digit code');
+      await listen(); cmd === 'create' ? peer.create(deck, 1000 + Math.random() * 9000 | 0) : peer.join(deck, code);
+    }
+    if (cmd === 'resume') { await listen(); Object.assign(peer, store('voidsave')); render(); }
+    if (cmd === 'history') { note = (store('voidhist') || []).map(x => `${x.won ? '🏆 Win' : '💀 Loss'} in ${x.round} turns`).join('<br>') || 'No matches yet'; render(); }
+    if (cmd === 'menu') { peer.phase = 'menu'; peer.pending = null; render(); }
+    if (cmd === 'retry') peer.retry();
+    if (cmd === 'rematch') peer.rematch();
+  } catch (x) { note = x.message; if (peer.phase === 'menu') render(); else { peer.error = x.message; render(); } }
+};
+render();
+</script>

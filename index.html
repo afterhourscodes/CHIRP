@@ -1,0 +1,105 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>chirp</title>
+<style>body{background:#0d0915;color:#e9e4f5;font:15px system-ui;max-width:760px;margin:auto;padding:16px}canvas{width:100%;height:220px;background:#000;border-radius:10px}textarea,button{font:inherit;border-radius:8px;border:1px solid #6b3fd4;background:#1a1228;color:inherit;padding:9px}textarea{width:100%;box-sizing:border-box}button{cursor:pointer;margin:6px 6px 6px 0}#pc,#rx{width:auto;height:auto;max-width:100%;image-rendering:pixelated;touch-action:none;cursor:crosshair}#pal button{width:34px;height:34px;margin:2px}button.on{outline:3px solid #fff}progress{width:100%}section{border:1px solid #6b3fd4;border-radius:12px;padding:12px;margin:14px 0}li{margin:6px 0;white-space:pre-wrap}</style>
+<h1>chirp 🔊</h1><p><a href="duel.html" style="color:#b99bff">⚔️ Play VOIDSONG</a> · <a href="comms.html" style="color:#b99bff">📡 Messenger</a></p><p>Text over sound. Open on two devices: one listens, one sends.</p>
+<canvas width="360" height="220"></canvas>
+<textarea id="t" rows="2" maxlength="221">hello from the other side</textarea>
+<button id="send">Send</button><button id="listen">Start listening</button><button id="loop">Self-test (no mic)</button>
+<label>noise <input id="n" type="range" min="0" max="1.5" step=".1" value=".5"></label>
+<section><h2>Pixel Studio 🎨</h2>
+<div><button data-tool="pen">✏️ Pencil</button><button data-tool="erase">🧽 Eraser</button><button data-tool="fill">🪣 Fill</button><button data-tool="pick">💧 Pick</button><button id="un">↶ Undo</button><button id="re">↷ Redo</button><button id="clr">Clear</button><button id="grid">Grid</button></div>
+<label>Canvas <select id="size"><option value="16">16×16</option><option value="32">32×32</option><option value="64">64×64</option></select></label> <label>Zoom <input id="zoom" type="range" min="4" max="28" value="20"></label>
+<div style="overflow:auto;max-height:70vh"><canvas id="pc"></canvas></div>
+<div id="pal"></div><label>Edit selected color <input id="col" type="color"></label>
+<p id="info"></p><button id="art">📡 Send drawing</button><button id="ex">Export .cpx</button><button id="png">Export PNG</button><label>Import .cpx <input id="im" type="file" accept=".cpx"></label>
+<p><canvas id="rx" hidden></canvas></p><button id="edit" hidden>Open received art in editor</button></section>
+<progress id="pr" value="0" max="1"></progress><button id="reply" hidden>🔁 Reply to sender</button>
+<h3>Files (tiny ones!)</h3><input id="f" type="file"><button id="sf">Send file</button><button id="x">Cancel</button><label>only parts <input id="only" size="8" placeholder="2,5"></label>
+<p id="s" role="status"></p><ul id="log"></ul>
+<script src="modem.js"></script>
+<script src="files.js"></script>
+<script src="pix.js"></script>
+<script src="studio.js"></script>
+<script>
+const $ = i => document.getElementById(i), cv = document.querySelector('canvas'), g = cv.getContext('2d');
+let ac, an, mic, timer;
+const ctx = () => { if (!ac) { ac = new AudioContext(); an = ac.createAnalyser(); an.fftSize = 2048; an.smoothingTimeConstant = 0; draw(); } ac.resume(); return ac; };
+function draw() {
+  const d = new Uint8Array(an.frequencyBinCount); an.getByteFrequencyData(d);
+  g.drawImage(cv, -2, 0);
+  for (let y = 0; y < 220; y++) { const v = d[Math.round((3200 - y * 14) / ac.sampleRate * 2048)] || 0; g.fillStyle = `rgb(${v * .7},${v * v / 400},${v})`; g.fillRect(358, y, 2, 1); }
+  requestAnimationFrame(draw);
+}
+const asm = Files.assembler();
+const say = m => $('s').textContent = m;
+const add = m => { const li = document.createElement('li'); li.textContent = m; $('log').prepend(li); };
+function play(x) { const b = ctx().createBuffer(1, x.length, ac.sampleRate), s = ac.createBufferSource(); b.copyToChannel(x, 0); s.buffer = b; s.connect(an); s.connect(ac.destination); s.start(); return x.length / ac.sampleRate; }
+$('send').onclick = () => { try { ctx(); say(`Sending, ${play(Modem.encode($('t').value, ac.sampleRate)).toFixed(1)} s…`); } catch (e) { say(e.message); } };
+function got(p) {
+  if (!p) return;
+  heard = p.id; $('reply').hidden = false; $('pr').value = 1 - p.missing.length / p.total;
+  if (!p.file) return say(p.missing.length ? `${p.duplicate ? 'Duplicate part ignored' : 'Got part ' + p.part}. Missing: ${p.missing.join(',')}` : 'Duplicate ignored, already complete');
+  if (p.name.endsWith('.cpx')) { Studio.preview(Pix.decode(p.file)); add('🎨 Drawing received and checksum verified'); return say('Drawing complete ✅'); }
+  const a = document.createElement('a'), li = document.createElement('li');
+  a.href = URL.createObjectURL(new Blob([p.file])); a.download = p.name; a.textContent = `📁 Save ${p.name} (${p.file.length} bytes)`; a.style.color = '#b99bff';
+  li.append(a); $('log').prepend(li); say('File complete ✅');
+}
+let job = 0, packed = null, sent = null, busy = false, heard = 0;
+$('x').onclick = () => { job++; say('Cancelled after the current part'); };
+$('f').onchange = () => packed = null;
+const newId = () => Math.random() * 256 | 0;
+async function sendFrames(frames, want = []) {
+  const list = frames.map((f, i) => [f, i + 1]).filter(([, n]) => !want.length || want.includes(n));
+  const me = ++job; sent = frames; busy = true;
+  for (const [k, [frame, n]] of list.entries()) {
+    if (me !== job) break;
+    const sec = play(Modem.encode(frame, ac.sampleRate));
+    say(`Sending part ${n}/${frames.length} (${sec.toFixed(0)} s). Keep this screen on.`);
+    await new Promise(r => setTimeout(r, sec * 1000 + 600));
+    $('pr').value = (k + 1) / list.length;
+  }
+  if (me !== job) return;
+  busy = false; say('Sent. Not confirmed yet: keep listening for a reply from the receiver.');
+}
+const run = fn => async () => { try { ctx(); await fn(); } catch (e) { busy = false; say('Failed: ' + e.message); } };
+$('sf').onclick = run(async () => {
+  const file = $('f').files[0]; if (!file) return say('Pick a file first');
+  if (file.size > 100000) return say('Way too big for sound');
+  packed ||= await Files.pack(file.name, new Uint8Array(await file.arrayBuffer()), newId());
+  await sendFrames(packed, $('only').value.split(',').map(Number).filter(Boolean));
+});
+$('art').onclick = run(async () => sendFrames(await Files.pack('art.cpx', Pix.encode(Studio.image()), newId())));
+$('reply').onclick = run(async () => { busy = true; const sec = play(Modem.encode(new Uint8Array([1, heard, ...asm.missing()]), ac.sampleRate)); say('Replying…'); setTimeout(() => busy = false, sec * 1000 + 300); });
+function answer([, id, ...missing]) {
+  if (!sent || sent[0][1] !== id) return;
+  if (!missing.length) return say('Receiver confirmed: transfer complete ✅');
+  run(() => sendFrames(sent, missing))();
+}
+$('loop').onclick = () => { try {
+  ctx(); const x = Modem.encode($('t').value, ac.sampleRate).map(v => v + +$('n').value * (Math.random() * 2 - 1));
+  play(x.map(v => v * .3)); const r = Modem.decode(x, ac.sampleRate);
+  say(r?.text !== undefined ? `Decoded through noise, repaired ${r.fixed} bytes` : 'Too noisy, rejected (no garbage output)'); if (r?.text !== undefined) add('🧪 ' + r.text);
+} catch (e) { say(e.message); } };
+function stop() { clearInterval(timer); mic.stream.getTracks().forEach(t => t.stop()); mic.node.disconnect(); mic.src.disconnect(); mic = null; $('listen').textContent = 'Start listening'; say('Stopped'); }
+$('listen').onclick = async () => {
+  if (mic) return stop();
+  try {
+    ctx(); const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    const src = ac.createMediaStreamSource(stream), node = ac.createScriptProcessor(4096, 1, 1);
+    const rx = Modem.receiver(ac.sampleRate); let chunks = [];
+    node.onaudioprocess = e => chunks.push(e.inputBuffer.getChannelData(0).slice());
+    src.connect(an); src.connect(node); node.connect(ac.destination); mic = { stream, src, node };
+    $('listen').textContent = 'Stop listening'; say('Listening…');
+    timer = setInterval(() => {
+      if (asm.expire()) { say('Transfer timed out, nothing was saved'); $('reply').hidden = true; }
+      if (busy) return void (chunks.length = 0);
+      if (!chunks.length) return;
+      const all = chunks.splice(0), x = new Float32Array(all.length * 4096); all.forEach((c, i) => x.set(c, i * 4096));
+      const r = rx(x); if (!r) return;
+      if (r.bytes[0] === 2 || r.bytes[0] === 3) return;
+      if (r.bytes[0] === 1) return answer(r.bytes);
+      if (r.bytes[0] !== 0) return add(`📩 ${r.text}  (repaired ${r.fixed})`);
+      asm(r.bytes).then(got).catch(e => say('File broken: ' + e.message));
+    }, 200);
+  } catch (e) { say('Mic unavailable: ' + e.message); }
+};
+</script>

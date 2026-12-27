@@ -1,0 +1,54 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CHIRP Messenger</title>
+<style>body{margin:auto;max-width:680px;padding:14px;background:radial-gradient(#1b0f38,#03020a 70%) fixed;color:#e8e6ff;font:15px system-ui}button,select,input{font:inherit;color:inherit;background:#160f2e;border:1px solid #7c4dff;border-radius:9px;padding:9px;margin:3px}li{margin:6px 0;white-space:pre-wrap}a{color:#4cc9ff}</style>
+<h1>📡 CHIRP Messenger</h1><p><a href="index.html">Studio + files</a> · <a href="duel.html">VOIDSONG</a></p>
+<input id="name" maxlength="16" placeholder="Your name"><button id="go">Go on air</button><button id="find">Find devices</button><p id="s" role="status">Off air. Not encrypted: anyone in earshot can read messages.</p>
+<select id="to"><option value="65535">Everyone (no receipts)</option></select><button id="ping">Ping</button><button id="stop">Cancel retries</button><br>
+<input id="text" placeholder="Message 💬" size="32"><button id="send">Send</button><ul id="log"></ul>
+<script src="modem.js"></script><script src="link.js"></script>
+<script>
+const $ = i => document.getElementById(i), { Link, ALL } = ChirpLink;
+const get = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const put = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+let ac, link, busy = 0, chunks = [], history = get('chirplog', []);
+const id = get('chirpid') || 1 + Math.random() * 65000 | 0; put('chirpid', id); $('name').value = get('chirpname', 'Me');
+const say = t => $('s').textContent = t;
+function draw() { $('log').replaceChildren(...history.map(m => { const li = document.createElement('li'); li.textContent = `${m.who}: ${m.text}  ${m.status || ''}`; return li; })); }
+function add(m) { history.unshift(m); history.length = Math.min(history.length, 100); put('chirplog', history); draw(); }
+function send(bytes) {
+  const x = Modem.encode(bytes, ac.sampleRate), b = ac.createBuffer(1, x.length, ac.sampleRate), s = ac.createBufferSource();
+  b.copyToChannel(x, 0); s.buffer = b; s.connect(ac.destination);
+  const at = Math.max(ac.currentTime + .4, busy); busy = at + b.duration; s.start(at);
+}
+function event(kind, d) {
+  if (kind === 'peers') { const cur = $('to').value; $('to').length = 1; for (const [k, v] of Object.entries(link.peers)) $('to').add(new Option(v, k)); $('to').value = cur; return; }
+  if (kind === 'message') return add({ who: link.peers[d.from], text: d.text, status: d.to === ALL ? '(broadcast)' : '' });
+  if (kind === 'pong') return say(`Ping reply in ${(d.ms / 1000).toFixed(1)} s (measured), attempt ${d.tries}`);
+  const m = history.find(x => x.id === d.id);
+  if (m) { m.status = kind === 'delivered' ? '✓ delivered' : '✗ no receipt'; put('chirplog', history); draw(); }
+  say(kind === 'delivered' ? 'Delivered ✓' : 'No answer after 3 tries');
+}
+const run = fn => async () => { try { if (!link && fn !== go) throw new Error('Tap "Go on air" first'); await fn(); } catch (e) { say(e.message); } };
+async function go() {
+  if (link) return;
+  if (!navigator.mediaDevices) throw new Error('No mic here. Use https or localhost.');
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  ac = new AudioContext(); await ac.resume(); put('chirpname', $('name').value);
+  link = new Link({ send, now: () => Date.now(), event }, id, $('name').value || 'Me');
+  const node = ac.createScriptProcessor(4096, 1, 1), rx = Modem.receiver(ac.sampleRate);
+  node.onaudioprocess = e => chunks.push(e.inputBuffer.getChannelData(0).slice()); ac.createMediaStreamSource(stream).connect(node); node.connect(ac.destination);
+  setInterval(() => {
+    link.tick();
+    if (ac.currentTime < busy) return void (chunks = []);
+    if (!chunks.length) return;
+    const all = chunks.splice(0), x = new Float32Array(all.length * 4096); all.forEach((c, i) => x.set(c, i * 4096));
+    const r = rx(x); if (r) link.receive(r.bytes);
+  }, 250);
+  say('🎙️ On air');
+}
+$('go').onclick = run(go);
+$('find').onclick = run(() => { link.discover(); say('Calling… replies can take 10 s'); });
+$('ping').onclick = run(() => { const to = +$('to').value; if (to === ALL) throw new Error('Pick one device'); link.ping(to); say('Pinging…'); });
+$('stop').onclick = run(() => { link.cancel(); say('Stopped waiting'); });
+$('send').onclick = run(() => { const to = +$('to').value, text = $('text').value, mid = link.message(to, text); add({ id: mid, who: 'You', text, status: to === ALL ? '(sent, unconfirmed)' : '… waiting' }); $('text').value = ''; });
+draw();
+</script>
