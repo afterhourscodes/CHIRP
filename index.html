@@ -13,7 +13,7 @@
 <p id="info"></p><button id="art">📡 Send drawing</button><button id="ex">Export .cpx</button><button id="png">Export PNG</button><label>Import .cpx <input id="im" type="file" accept=".cpx"></label>
 <p><canvas id="rx" hidden></canvas></p><button id="edit" hidden>Open received art in editor</button></section>
 <progress id="pr" value="0" max="1"></progress><button id="reply" hidden>🔁 Reply to sender</button>
-<h3>Files (tiny ones!)</h3><input id="f" type="file"><button id="sf">Send file</button><button id="x">Cancel</button><label>only parts <input id="only" size="8" placeholder="2,5"></label>
+<h3>Files (tiny ones!)</h3><label>Speed <select id="speed"><option value="">Safe</option><option value="1" selected>⚡ Turbo</option><option value="ultra">🚀 Ultra (experimental, very close)</option></select></label><br><input id="f" type="file"><button id="sf2">📸 Send photo</button><input id="photo" type="file" accept="image/*" hidden><button id="sf">Send file</button><button id="x">Cancel</button><label>only parts <input id="only" size="8" placeholder="2,5"></label>
 <p id="s" role="status"></p><ul id="log"></ul>
 <script src="modem.js"></script>
 <script src="files.js"></script>
@@ -41,7 +41,9 @@ function got(p) {
   if (p.name.endsWith('.cpx')) { Studio.preview(Pix.decode(p.file)); add('🎨 Drawing received and checksum verified'); return say('Drawing complete ✅'); }
   const a = document.createElement('a'), li = document.createElement('li');
   a.href = URL.createObjectURL(new Blob([p.file])); a.download = p.name; a.textContent = `📁 Save ${p.name} (${p.file.length} bytes)`; a.style.color = '#b99bff';
-  li.append(a); $('log').prepend(li); say('File complete ✅');
+  li.append(a);
+  if (/\.(jpe?g|png|gif|webp)$/i.test(p.name)) { const im = new Image(); im.src = a.href; im.alt = p.name; im.style.cssText = 'display:block;max-width:100%'; li.append(im); }
+  $('log').prepend(li); say('File complete ✅');
 }
 let job = 0, packed = null, sent = null, busy = false, heard = 0;
 $('x').onclick = () => { job++; say('Cancelled after the current part'); };
@@ -52,23 +54,43 @@ async function sendFrames(frames, want = []) {
   const me = ++job; sent = frames; busy = true;
   for (const [k, [frame, n]] of list.entries()) {
     if (me !== job) break;
-    const sec = play(Modem.encode(frame, ac.sampleRate));
+    const sec = play(Modem.encode(frame, ac.sampleRate, $('speed').value === 'ultra' ? 'ultra' : !!$('speed').value));
     say(`Sending part ${n}/${frames.length} (${sec.toFixed(0)} s). Keep this screen on.`);
-    await new Promise(r => setTimeout(r, sec * 1000 + 600));
+    await new Promise(r => setTimeout(r, sec * 1000 + ($('speed').value === 'ultra' ? 200 : 600)));
     $('pr').value = (k + 1) / list.length;
   }
   if (me !== job) return;
   busy = false; say('Sent. Not confirmed yet: keep listening for a reply from the receiver.');
 }
 const run = fn => async () => { try { ctx(); await fn(); } catch (e) { busy = false; say('Failed: ' + e.message); } };
+async function shrink(file, max) {
+  const img = await createImageBitmap(file), c = document.createElement('canvas');
+  for (let side = 640; side >= 32; side = side * .8 | 0) {
+    const k = Math.min(1, side / Math.max(img.width, img.height));
+    c.width = Math.max(1, img.width * k | 0); c.height = Math.max(1, img.height * k | 0);
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .6));
+    if (blob.size <= max) return new Uint8Array(await blob.arrayBuffer());
+  }
+  throw new Error('Could not shrink that image');
+}
+$('sf2').onclick = () => { ctx(); $('photo').click(); };
+$('photo').onchange = run(async () => {
+  const file = $('photo').files[0]; if (!file) return;
+  const mode = $('speed').value, data = await shrink(file, mode === 'ultra' ? 40000 : mode ? 6000 : 1500);
+  $('photo').value = '';
+  packed = await Files.pack('photo.jpg', data, newId(), mode === 'ultra' ? Modem.UMAX - 4 : 217); packed.chunk = mode === 'ultra' ? Modem.UMAX - 4 : 217;
+  await sendFrames(packed);
+});
 $('sf').onclick = run(async () => {
   const file = $('f').files[0]; if (!file) return say('Pick a file first');
-  if (file.size > 100000) return say('Way too big for sound');
-  packed ||= await Files.pack(file.name, new Uint8Array(await file.arrayBuffer()), newId());
+  if (file.size > 2000000) return say('Way too big for sound');
+  const chunk = $('speed').value === 'ultra' ? Modem.UMAX - 4 : 217;
+  if (!packed || packed.chunk !== chunk) { packed = await Files.pack(file.name, new Uint8Array(await file.arrayBuffer()), newId(), chunk); packed.chunk = chunk; }
   await sendFrames(packed, $('only').value.split(',').map(Number).filter(Boolean));
 });
 $('art').onclick = run(async () => sendFrames(await Files.pack('art.cpx', Pix.encode(Studio.image()), newId())));
-$('reply').onclick = run(async () => { busy = true; const sec = play(Modem.encode(new Uint8Array([1, heard, ...asm.missing()]), ac.sampleRate)); say('Replying…'); setTimeout(() => busy = false, sec * 1000 + 300); });
+$('reply').onclick = run(async () => { busy = true; const sec = play(Modem.encode(new Uint8Array([1, heard, ...asm.missing().slice(0, 200)]), ac.sampleRate)); say('Replying…'); setTimeout(() => busy = false, sec * 1000 + 300); });
 function answer([, id, ...missing]) {
   if (!sent || sent[0][1] !== id) return;
   if (!missing.length) return say('Receiver confirmed: transfer complete ✅');
