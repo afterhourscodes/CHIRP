@@ -50,8 +50,8 @@ for (const n of P.SIZES) for (const [name, c, f] of [['empty', 1, () => 0], ['2 
 test('damaged or truncated image is rejected', () => { const b = P.encode(art(32, 4, (_, i) => i % 4)); b[40] ^= 1; assert.throws(() => P.decode(b)); assert.throws(() => P.decode(b.slice(0, -1))); });
 test('max payload fits, one byte more is refused; stale transfer expires', async () => {
   const data = n => Uint8Array.from({ length: n }, () => rnd() * 256 | 0);
-  const frames = await F.pack('a', data(8189), 1); assert.equal(frames.length, 38);
-  await assert.rejects(F.pack('a', data(8190), 1));
+  const frames = await F.pack('a', data(54989), 1); assert.equal(frames.length, 254);
+  await assert.rejects(F.pack('a', data(54990), 1));
   const asm = F.assembler(); await asm(frames[0], 0); assert.ok(!asm.expire(1000)); assert.ok(asm.expire(300001));
 });
 test('image survives noisy audio', async () => {
@@ -59,3 +59,27 @@ test('image survives noisy audio', async () => {
   const r = M.decode(noisy(pad(M.encode(fr, 48000), 9000), 0.5), 48000);
   assert.deepEqual(P.decode((await F.assembler()(r.bytes)).file), img);
 });
+for (const r of [44100, 48000]) test(`turbo ${r}: noise, echo, full frame`, () => {
+  const d = Uint8Array.from({ length: M.MAX }, () => rnd() * 256 | 0), s = pad(M.encode(d, r, true), 20000);
+  const out = M.decode(noisy(s.map((v, i) => v + 0.3 * (s[i - 200] || 0)), 0.15), r);
+  assert.deepEqual(out.bytes, d); assert.ok(s.length / r < 3.6);
+});
+for (const r of [44100, 48000]) test(`ultra ${r}: full frame with noise and short echo`, () => {
+  const d = Uint8Array.from({ length: M.UMAX }, () => rnd() * 256 | 0), s = pad(M.encode(d, r, 'ultra'), 20000);
+  const out = M.decode(noisy(s.map((v, i) => v + 0.25 * (s[i - 90] || 0)), 0.03), r);
+  assert.deepEqual(out?.bytes, d); assert.ok(s.length / r < 2.5);
+});
+test('ultra: file parts, streamed back to back', async () => {
+  const d = Uint8Array.from({ length: 4000 }, () => rnd() * 256 | 0), rx = M.receiver(48000), asm = F.assembler();
+  let out;
+  for (const f of await F.pack('b', d, 2, M.UMAX - 4)) { const s = pad(M.encode(f, 48000, 'ultra'), 19200); for (let i = 0; i < s.length; i += 9600) { const r = rx(s.slice(i, i + 9600)); if (r) out = await asm(r.bytes); } }
+  assert.deepEqual(out.file, d);
+});
+test('max mode round trip, both sample rates', () => { for (const r of [44100, 48000]) { const d = Uint8Array.from({ length: M.UMAX }, () => rnd() * 256 | 0); assert.deepEqual(M.decode(pad(M.encode(d, r, 'max'), 20000), r)?.bytes, d); } });
+test('encryption: hides name and data, wrong passphrase refused, resend works', async () => {
+  const data = new TextEncoder().encode('secret plans '.repeat(5)), [fr] = await F.pack('plans.txt', data, 4, 217, 'owl');
+  assert.ok(!Buffer.from(fr).includes('plans'));
+  let pass = 'cat'; const asm = F.assembler(() => pass); await assert.rejects(asm(fr), /passphrase/);
+  pass = 'owl'; const out = await asm(fr); assert.equal(out.name, 'plans.txt'); assert.deepEqual(out.file, data);
+});
+test('tampered file payload is refused', async () => { const [fr] = await F.pack('a', new Uint8Array([1, 2, 3]), 8); fr[8] ^= 1; await assert.rejects(F.assembler()(fr), /Integrity/); });

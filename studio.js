@@ -18,7 +18,7 @@ async function render() {
   const v = ++version, data = Pix.encode(image());
   try {
     const f = await Files.pack('art.cpx', data, 0); if (v !== version) return;
-    $('info').textContent = `Image ${data.length} B → ${f.reduce((s, x) => s + x.length, 0)} B in ${f.length} part(s), about ${Math.ceil(Pix.seconds(f))} s. ✅ Fits (8192 B max)`;
+    $('info').textContent = `Image ${data.length} B → ${f.reduce((s, x) => s + x.length, 0)} B in ${f.length} part(s), about ${Math.ceil(Pix.seconds(f))} s. (normal speed) ✅ Fits (55000 B max)`;
   } catch (e) { $('info').textContent = '❌ ' + e.message; }
 }
 function load(img) { commit(); n = img.n; px = img.px.slice(); img.palette.forEach((c, i) => palette[i] = c); zoom = Math.max(4, 320 / n | 0); render(); }

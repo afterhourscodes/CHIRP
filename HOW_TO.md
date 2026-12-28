@@ -17,7 +17,7 @@ Tap Start listening / Go on air / Create or Join game, then Allow. Keep devices 
 Both tap **Go on air**. One taps **Find devices**. Pick the device, type, Send. ✓ means its receipt came back. Ping measures the round trip.
 
 ## Pixel art and files (index.html)
-Both tap Start listening. Draw, then **Send drawing**. The receiver can tap **Reply to sender** to confirm or request missing parts. Files: choose, then Send file (8 KB max after compression).
+Both tap Start listening. Draw, then **Send drawing**. The receiver can tap **Reply to sender** to confirm or request missing parts. Files: choose, then Send file (55 KB max after compression; Turbo is about 6x faster but needs devices close).
 
 ## Game (duel.html)
 One taps Create game, the other enters the 4-digit code and taps Join game.
@@ -28,4 +28,4 @@ One taps Create game, the other enters the 4-digit code and taps Join game.
 - Spectrogram (index.html): newest at the right, higher is higher pitch. A rising sweep marks a message start, then stepped tones are data. Faint stripes mean a weak signal. "Repaired N" is the number of bytes error correction fixed.
 
 ## Limits
-About 16 bytes per second. No encryption or sender authentication. No group rooms. Keep one CHIRP tab active per device.
+About 14 bytes per second, or about 60 with Turbo files. Ultra reaches about 970 in simulation only; it needs a clean signal and very close devices. No encryption or sender authentication. No group rooms. Keep one CHIRP tab active per device.
